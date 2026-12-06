@@ -1,1 +1,9 @@
 desktop.ini
+/Videos droplets glycerin
+droplet_angles.csv
+*.png
+*.json
+*.csv
+presentation_figure.py
+droplet_analyzer_annotated.py
+*.pyc
