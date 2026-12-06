@@ -1137,16 +1137,229 @@ def prepare_run_paths(
     }
 
 
+REPORT_SCHEMA_VERSION = "1.0.0"
+DEFAULT_REPORT_SCHEMA_PATH = Path(__file__).with_name("report_schema.json")
+
+
+def _build_report_metadata() -> dict[str, Any]:
+    """Returns standardized units, measurement methods, and raw-frame data mapping metadata."""
+    return {
+        "units": {
+            "angles": "degrees (deg)",
+            "time": "seconds (s)",
+            "spatial": "pixels (px)",
+            "frame_rate": "frames per second (FPS)",
+            "fit_rmse": "pixels (px)",
+            "valid_ratio": "dimensionless fraction [0, 1]",
+            "asym_frac": "dimensionless fraction [0, 1]",
+        },
+        "measurement_methods": {
+            "baseline_leveling": (
+                "2-point substrate baseline affine rotation aligning the substrate to horizontal y_base (px)."
+            ),
+            "segmentation": (
+                "Optional background division, 5x5 Gaussian blur, thresholding "
+                "(0=Otsu, 1=Manual Binary, 2=Adaptive Gaussian), and elliptical morphological closing."
+            ),
+            "contact_angle": (
+                "2nd-order polynomial x(y) fit to left/right droplet edges over the bottom fit_pct% "
+                "of droplet height (skipping base_skip px above y_base), evaluated at y_base via arctan2."
+            ),
+            "equilibrium_detection": (
+                "Centered rolling median smoothing (smooth_window) followed by earliest sliding window "
+                "(eq_window_sec) where |slope| <= max_slope_deg_per_s and std <= max_std_deg."
+            ),
+            "validation": (
+                "Per-frame checks (fit RMSE, 5-175 deg range, L/R asymmetry, frame-to-frame jump, "
+                "area proxy deviation) and whole-video checks (valid_ratio, L/R bias, convergence, steady-state std)."
+            ),
+        },
+        "raw_data_mapping": {
+            "csv_filename_pattern": "<run_name>_angles.csv",
+            "record_fields": {
+                "frame": {
+                    "unit": "frame index (0-based)",
+                    "type": "int",
+                    "maps_to": "validation.stats.total_frames / post_impact_frames",
+                },
+                "time_s": {
+                    "unit": "seconds (s), computed as frame / fps",
+                    "type": "float",
+                    "maps_to": "equilibrium_*.t_eq_s",
+                },
+                "left_angle_deg": {
+                    "unit": "degrees (deg)",
+                    "type": "float",
+                    "maps_to": "validation.stats.asym_frac, mean_lr_bias_deg, rejection_counts.range/asymmetry",
+                },
+                "right_angle_deg": {
+                    "unit": "degrees (deg)",
+                    "type": "float",
+                    "maps_to": "validation.stats.asym_frac, mean_lr_bias_deg, rejection_counts.range/asymmetry",
+                },
+                "avg_angle_deg": {
+                    "unit": "degrees (deg), mean of left_angle_deg and right_angle_deg",
+                    "type": "float",
+                    "maps_to": "equilibrium_*.eq_angle_mean_deg, eq_angle_std_deg, rejection_counts.jump",
+                },
+                "base_width_px": {
+                    "unit": "pixels (px), x_r_base - x_l_base at y_base",
+                    "type": "float",
+                    "maps_to": "validation.stats.rejection_counts.area (area proxy = base_width_px * height_px)",
+                },
+                "height_px": {
+                    "unit": "pixels (px), y_base - y_top",
+                    "type": "int",
+                    "maps_to": "validation.stats.rejection_counts.area (area proxy = base_width_px * height_px)",
+                },
+                "fit_rmse_l": {
+                    "unit": "pixels (px)",
+                    "type": "float",
+                    "maps_to": "validation.stats.rejection_counts.rmse (via max(fit_rmse_l, fit_rmse_r))",
+                },
+                "fit_rmse_r": {
+                    "unit": "pixels (px)",
+                    "type": "float",
+                    "maps_to": "validation.stats.rejection_counts.rmse (via max(fit_rmse_l, fit_rmse_r))",
+                },
+                "status": {
+                    "unit": "string ('ok' or failure reason)",
+                    "type": "str",
+                    "maps_to": "validation.stats.raw_ok_frames",
+                },
+            },
+        },
+    }
+
+
+def _validate_schema_node(value: Any, node: dict[str, Any], root: dict[str, Any], path: str) -> list[str]:
+    """Minimal Draft 2020-12 JSON Schema validator (fallback when jsonschema is not installed)."""
+    errors: list[str] = []
+
+    if "$ref" in node:
+        ref = node["$ref"]
+        if ref.startswith("#/$defs/"):
+            def_name = ref.split("#/$defs/", 1)[1]
+            return _validate_schema_node(value, root["$defs"][def_name], root, path)
+        errors.append(f"{path}: unsupported $ref '{ref}'")
+        return errors
+
+    if "oneOf" in node:
+        matches = 0
+        sub_errors: list[list[str]] = []
+        for branch in node["oneOf"]:
+            errs = _validate_schema_node(value, branch, root, path)
+            if not errs:
+                matches += 1
+            else:
+                sub_errors.append(errs)
+        if matches != 1:
+            errors.append(f"{path}: expected exactly 1 oneOf branch to match, got {matches} ({sub_errors})")
+        return errors
+
+    expected_type = node.get("type")
+    if expected_type is not None:
+        if expected_type == "null" and value is not None:
+            errors.append(f"{path}: expected null, got {type(value).__name__}")
+            return errors
+        if expected_type == "boolean" and not isinstance(value, bool):
+            errors.append(f"{path}: expected boolean, got {type(value).__name__}")
+            return errors
+        if expected_type == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
+            errors.append(f"{path}: expected integer, got {type(value).__name__}")
+            return errors
+        if expected_type == "number" and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            errors.append(f"{path}: expected number, got {type(value).__name__}")
+            return errors
+        if expected_type == "string" and not isinstance(value, str):
+            errors.append(f"{path}: expected string, got {type(value).__name__}")
+            return errors
+        if expected_type == "array" and not isinstance(value, list):
+            errors.append(f"{path}: expected array, got {type(value).__name__}")
+            return errors
+        if expected_type == "object" and not isinstance(value, dict):
+            errors.append(f"{path}: expected object, got {type(value).__name__}")
+            return errors
+
+    if "enum" in node and value not in node["enum"]:
+        errors.append(f"{path}: value {value!r} not in enum {node['enum']}")
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in node and value < node["minimum"]:
+            errors.append(f"{path}: {value} < minimum {node['minimum']}")
+        if "exclusiveMinimum" in node and value <= node["exclusiveMinimum"]:
+            errors.append(f"{path}: {value} <= exclusiveMinimum {node['exclusiveMinimum']}")
+        if "maximum" in node and value > node["maximum"]:
+            errors.append(f"{path}: {value} > maximum {node['maximum']}")
+
+    if isinstance(value, list):
+        if "minItems" in node and len(value) < node["minItems"]:
+            errors.append(f"{path}: length {len(value)} < minItems {node['minItems']}")
+        if "maxItems" in node and len(value) > node["maxItems"]:
+            errors.append(f"{path}: length {len(value)} > maxItems {node['maxItems']}")
+        if "items" in node:
+            for idx, item in enumerate(value):
+                errors.extend(_validate_schema_node(item, node["items"], root, f"{path}[{idx}]"))
+
+    if isinstance(value, dict):
+        for req in node.get("required", []):
+            if req not in value:
+                errors.append(f"{path}: missing required property '{req}'")
+        props = node.get("properties", {})
+        add_props = node.get("additionalProperties", True)
+        for k, v in value.items():
+            if k in props:
+                errors.extend(_validate_schema_node(v, props[k], root, f"{path}.{k}"))
+            elif add_props is False:
+                errors.append(f"{path}: unexpected additional property '{k}'")
+            elif isinstance(add_props, dict):
+                errors.extend(_validate_schema_node(v, add_props, root, f"{path}.{k}"))
+
+    return errors
+
+
+def validate_report_schema(
+    report_or_path: dict[str, Any] | str | Path,
+    schema_path: str | Path = DEFAULT_REPORT_SCHEMA_PATH,
+) -> None:
+    """
+    Validates a run report dict or JSON file against `report_schema.json`.
+    Uses `jsonschema` if installed, otherwise falls back to the built-in validator.
+    Raises ValueError if validation fails.
+    """
+    import json
+
+    with open(schema_path, "r", encoding="utf-8") as sf:
+        schema = json.load(sf)
+
+    if isinstance(report_or_path, (str, Path)):
+        with open(report_or_path, "r", encoding="utf-8") as rf:
+            data = json.load(rf)
+    else:
+        data = report_or_path
+
+    try:
+        import jsonschema  # type: ignore
+        jsonschema.validate(instance=data, schema=schema)
+    except ImportError:
+        errors = _validate_schema_node(data, schema, schema, "$")
+        if errors:
+            raise ValueError("Report schema validation failed:\n  - " + "\n  - ".join(errors))
+    except Exception as exc:
+        raise ValueError(f"Report schema validation failed: {exc}") from exc
+
+
 def save_run_report(
     json_path: str | Path,
     config: dict[str, Any],
     validation_report: dict[str, Any],
     eq_raw: dict[str, Any] | None = None,
     run_name: str | None = None,
+    validate_schema: bool = True,
 ) -> Path:
     """
-    Saves the Stage 1 processing settings, equilibrium angle summary (before & after),
-    and Stage 4 validation report into a single JSON file.
+    Saves the Stage 1 processing settings, metadata (units, methods, raw-data mapping),
+    equilibrium angle summary (before & after), and Stage 4 validation report into a single JSON file.
     """
     import json
     from datetime import datetime
@@ -1162,14 +1375,24 @@ def save_run_report(
             "converged": bool(eq["converged"]),
         }
 
-    serializable_config = {
-        k: (list(v) if isinstance(v, tuple) else str(v) if isinstance(v, Path) else v)
-        for k, v in config.items()
-    }
+    def _to_json_value(val: Any) -> Any:
+        if isinstance(val, tuple):
+            return [_to_json_value(x) for x in val]
+        if isinstance(val, list):
+            return [_to_json_value(x) for x in val]
+        if isinstance(val, dict):
+            return {k: _to_json_value(v) for k, v in val.items()}
+        if isinstance(val, Path):
+            return str(val)
+        return val
+
+    serializable_config = {k: _to_json_value(v) for k, v in config.items()}
 
     payload = {
+        "schema_version": REPORT_SCHEMA_VERSION,
         "run_name": run_name or Path(json_path).stem,
         "saved_at": datetime.now().isoformat(timespec="seconds"),
+        "metadata": _build_report_metadata(),
         "processing_settings": serializable_config,
         "validation": {
             "overall_status": validation_report["overall_status"],
@@ -1180,6 +1403,9 @@ def save_run_report(
         "equilibrium_before_validation": _eq_summary_dict(eq_raw),
         "equilibrium_after_validation": _eq_summary_dict(validation_report.get("eq_clean")),
     }
+
+    if validate_schema and DEFAULT_REPORT_SCHEMA_PATH.exists():
+        validate_report_schema(payload, DEFAULT_REPORT_SCHEMA_PATH)
 
     out_path = Path(json_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

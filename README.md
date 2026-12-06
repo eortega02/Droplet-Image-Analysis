@@ -64,3 +64,13 @@ Filters high-RMSE frames, applies a rolling median filter (`smooth_window=7`), d
 
 ### Cell 5 (Stage 4): Validation & Before/After Comparison
 Checks per-frame geometry (fit RMSE, physical range `5°–175°`, L/R symmetry, frame-to-frame jumps, area consistency) and whole-video quality (valid-frame ratio, L/R bias, convergence, steady-state variance). Prints a `[VALID]` / `[WARNING]` / `[INVALID]` report, plots a side-by-side comparison, and saves `<RUN_NAME>_report.json`.
+
+---
+
+## Verification & Report Schema
+
+- **MWE Verification**: Run `mwe_verify_pipeline.py` to test `analyze_single_frame`, `analyze_equilibrium_angle`, `validate_results`, and JSON Schema validation on simulated good and bad runs:
+  ```powershell
+  .\.venv\Scripts\python.exe mwe_verify_pipeline.py
+  ```
+- **JSON Schema & Metadata**: See [REPORT_SCHEMA.md](REPORT_SCHEMA.md) and [report_schema.json](report_schema.json) for the full report schema, units (`deg`, `s`, `px`, `FPS`), measurement methods, and how `<RUN_NAME>_angles.csv` / `records` arrays map into `<RUN_NAME>_report.json`.
