@@ -1,9 +1,13 @@
 desktop.ini
-/Videos droplets glycerin
+.venv/
+__pycache__/
+results/
+/Videos droplets glycerin/*
+!/Videos droplets glycerin/Video dark vision.mp4
 droplet_angles.csv
 *.png
 *.json
+!report_schema.json
 *.csv
-presentation_figure.py
 droplet_analyzer_annotated.py
 *.pyc

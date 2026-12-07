@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Droplet-Image-Analysis/report_schema.json",
+  "title": "Droplet Image Analysis Run Report",
+  "description": "Schema for *_report.json exported by save_run_report() in droplet_analyzer.py.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_name",
+    "saved_at",
+    "metadata",
+    "processing_settings",
+    "validation",
+    "equilibrium_before_validation",
+    "equilibrium_after_validation"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Semantic version of this report schema."
+    },
+    "run_name": {
+      "type": "string",
+      "description": "Identifier for the analysis run."
+    },
+    "saved_at": {
+      "type": "string",
+      "description": "ISO-8601 local timestamp when the report was generated."
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Units, measurement methods, and raw-frame data mapping.",
+      "required": [
+        "units",
+        "measurement_methods",
+        "raw_data_mapping"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "units": {
+          "type": "object",
+          "required": [
+            "angles",
+            "time",
+            "spatial",
+            "frame_rate",
+            "fit_rmse",
+            "valid_ratio",
+            "asym_frac"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "angles": { "type": "string" },
+            "time": { "type": "string" },
+            "spatial": { "type": "string" },
+            "frame_rate": { "type": "string" },
+            "fit_rmse": { "type": "string" },
+            "valid_ratio": { "type": "string" },
+            "asym_frac": { "type": "string" }
+          }
+        },
+        "measurement_methods": {
+          "type": "object",
+          "required": [
+            "baseline_leveling",
+            "segmentation",
+            "contact_angle",
+            "equilibrium_detection",
+            "validation"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "baseline_leveling": { "type": "string" },
+            "segmentation": { "type": "string" },
+            "contact_angle": { "type": "string" },
+            "equilibrium_detection": { "type": "string" },
+            "validation": { "type": "string" }
+          }
+        },
+        "raw_data_mapping": {
+          "type": "object",
+          "required": [
+            "csv_filename_pattern",
+            "record_fields"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "csv_filename_pattern": { "type": "string" },
+            "record_fields": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "required": ["unit", "type", "maps_to"],
+                "properties": {
+                  "unit": { "type": "string" },
+                  "type": { "type": "string" },
+                  "maps_to": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "processing_settings": {
+      "type": "object",
+      "description": "Stage 1 image processing and fitting configuration.",
+      "additionalProperties": true,
+      "properties": {
+        "video_path": { "type": "string" },
+        "fps": { "type": "number", "exclusiveMinimum": 0 },
+        "total_frames": { "type": "integer", "minimum": 0 },
+        "roi": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "baseline_pts": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "y_base": { "type": "integer" },
+        "use_background_div": { "type": "boolean" },
+        "bg_num_frames": { "type": "integer", "minimum": 1 },
+        "bg_start_frame": { "type": "integer", "minimum": 0 },
+        "mode": { "type": "integer", "enum": [0, 1, 2] },
+        "invert": { "type": "boolean" },
+        "thresh_val": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "adapt_block": { "type": "integer", "minimum": 3 },
+        "adapt_c": { "type": "integer" },
+        "close_size": { "type": "integer", "minimum": 1 },
+        "base_skip": { "type": "integer", "minimum": 0 },
+        "fit_pct": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "reject_border_contours": { "type": "boolean" }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "required": ["overall_status", "failures", "warnings", "stats"],
+      "additionalProperties": false,
+      "properties": {
+        "overall_status": {
+          "type": "string",
+          "enum": ["VALID", "WARNING", "INVALID"]
+        },
+        "failures": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "stats": {
+          "type": "object",
+          "required": [
+            "total_frames",
+            "post_impact_frames",
+            "raw_ok_frames",
+            "clean_frames",
+            "rejected_frames",
+            "valid_ratio"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "total_frames": { "type": "integer", "minimum": 0 },
+            "post_impact_frames": { "type": "integer", "minimum": 0 },
+            "raw_ok_frames": { "type": "integer", "minimum": 0 },
+            "clean_frames": { "type": "integer", "minimum": 0 },
+            "rejected_frames": { "type": "integer", "minimum": 0 },
+            "valid_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+            "asym_frac": { "type": "number", "minimum": 0, "maximum": 1 },
+            "mean_lr_bias_deg": { "type": "number" },
+            "rejection_counts": {
+              "type": "object",
+              "required": ["rmse", "range", "asymmetry", "jump", "area"],
+              "additionalProperties": false,
+              "properties": {
+                "rmse": { "type": "integer", "minimum": 0 },
+                "range": { "type": "integer", "minimum": 0 },
+                "asymmetry": { "type": "integer", "minimum": 0 },
+                "jump": { "type": "integer", "minimum": 0 },
+                "area": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "equilibrium_before_validation": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/equilibrium_summary" }
+      ]
+    },
+    "equilibrium_after_validation": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/equilibrium_summary" }
+      ]
+    }
+  },
+  "$defs": {
+    "equilibrium_summary": {
+      "type": "object",
+      "required": [
+        "n_valid",
+        "t_eq_s",
+        "eq_angle_mean_deg",
+        "eq_angle_std_deg",
+        "converged"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "n_valid": { "type": "integer", "minimum": 0 },
+        "t_eq_s": { "type": "number", "minimum": 0 },
+        "eq_angle_mean_deg": { "type": "number" },
+        "eq_angle_std_deg": { "type": "number", "minimum": 0 },
+        "converged": { "type": "boolean" }
+      }
+    }
+  }
+}
